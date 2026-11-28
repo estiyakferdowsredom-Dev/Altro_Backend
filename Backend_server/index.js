@@ -363,6 +363,34 @@ app.get('/events', async (req, res) => {
 });
 
 
+// Public aggregate counts for the home-page stats strip. Never exposes personal
+// data or nidImage — just numbers derived from published events and user count.
+app.get('/stats', async (_req, res) => {
+  try {
+    if (!eventsCollection) {
+      return res
+        .status(503)
+        .send({ message: 'Database is not connected yet — check the server logs.' });
+    }
+
+    const events = await eventsCollection
+      .find({ status: 'published' }, { projection: { location: 1, joinedBy: 1 } })
+      .toArray();
+    const neighbors = await client.db('charity_events').collection('user').countDocuments();
+
+    res.send({
+      volunteers: events.reduce((n, e) => n + (Array.isArray(e.joinedBy) ? e.joinedBy.length : 0), 0),
+      neighbors,
+      localEvents: events.length,
+      communities: new Set(events.map((e) => e.location).filter(Boolean)).size,
+    });
+  } catch (err) {
+    console.error('Failed to load stats:', err);
+    res.status(500).send({ message: 'Something went wrong while loading stats.' });
+  }
+});
+
+
 app.get('/events/:id', async (req, res) => {
   try {
     if (!eventsCollection) {
