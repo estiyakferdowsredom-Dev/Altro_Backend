@@ -65,7 +65,12 @@ export const auth = betterAuth({
   secret:
     process.env.BETTER_AUTH_SECRET ||
     "altro-dev-only-secret-replace-with-a-random-32-char-value",
-  trustedOrigins: [process.env.FRONTEND_ORIGIN || "http://localhost:3000"],
+  // Same comma-separated list as CORS in index.js — BetterAuth rejects requests
+  // whose Origin isn't listed here (CSRF protection on sign-in/sign-up).
+  trustedOrigins: (process.env.FRONTEND_ORIGIN || "http://localhost:3000")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean),
   database: mongodbAdapter(db),
   emailAndPassword: {
     enabled: true,

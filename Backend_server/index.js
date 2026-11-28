@@ -8,7 +8,25 @@ import 'dotenv/config';
 const app = express();
 
 // CORS must allow the Next.js origin to send cookies. cors() also answers OPTIONS preflights.
-app.use(cors({ origin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000', credentials: true }));
+// FRONTEND_ORIGIN accepts a comma-separated list so local dev and the deployed site
+// can both call the same backend, e.g. "http://localhost:3000,https://app.vercel.app".
+const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:3000')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // No Origin header means curl / server-to-server / same-origin — always allow.
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} is not allowed by CORS.`));
+    },
+    credentials: true,
+  }),
+);
 
 // BetterAuth needs the raw request body, so mount it BEFORE express.json().
 // Express 5 uses the named wildcard syntax below.
@@ -27,6 +45,9 @@ const client = new MongoClient(uri, {
 
 // Populated once run() connects; routes below check for the collection before touching the DB.
 let eventsCollection = null;
+// Kept for GET /health so a deployment can be diagnosed without reading Vercel logs.
+let dbError = null;
+let dbState = 'connecting';
 
 async function run() {
   try {
@@ -34,8 +55,11 @@ async function run() {
     await client.db('admin').command({ ping: 1 });
     console.log('Pinged your deployment. You successfully connected to MongoDB!');
     eventsCollection = client.db('charity_events').collection('events');
+    dbState = 'connected';
     console.log('Events collection ready');
   } catch (err) {
+    dbError = { name: err?.name, code: err?.code, message: err?.message };
+    dbState = 'error';
     console.error('Failed to connect to MongoDB:', err);
   }
 }
@@ -44,6 +68,27 @@ async function run() {
 // Locally the connection is usually ready before the first request; on a
 // serverless cold start it isn't, and every handler would answer 503.
 const ready = run();
+
+// Public diagnostics — registered BEFORE the wait-for-DB middleware so it answers
+// immediately instead of hanging on a bad connection. Never exposes the URI.
+app.get('/health', (_req, res) => {
+  res.status(eventsCollection ? 200 : 503).send({
+    ok: Boolean(eventsCollection),
+    database: dbState,
+    reason: dbError ? `${dbError.name}${dbError.code ? ` (${dbError.code})` : ''}` : null,
+    detail: dbError?.message?.replace(/mongodb(\+srv)?:\/\/\S+/gi, '<redacted>') ?? null,
+    corsAllowedOrigins: allowedOrigins,
+    env: {
+      MONGODB_URI: Boolean(process.env.MONGODB_URI),
+      BETTER_AUTH_SECRET: Boolean(process.env.BETTER_AUTH_SECRET),
+      BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? null,
+      FRONTEND_ORIGIN: process.env.FRONTEND_ORIGIN ?? null,
+      NODE_ENV: process.env.NODE_ENV ?? null,
+      onVercel: Boolean(process.env.VERCEL),
+    },
+  });
+});
+
 app.use(async (_req, _res, next) => {
   await ready;
   next();
