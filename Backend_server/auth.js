@@ -77,7 +77,10 @@ export const auth = betterAuth({
     minPasswordLength: 6,
   },
   socialProviders: google,
-  plugins: [jwt(), passwordRules],
+  // JWKS private keys are stored unencrypted so that local and Vercel can share
+  // this MongoDB even when their BETTER_AUTH_SECRET values differ. Without this,
+  // switching backends makes session validation fail with "Failed to decrypt private key".
+  plugins: [jwt({ jwks: { disablePrivateKeyEncryption: true } }), passwordRules],
   
   advanced:
     process.env.NODE_ENV === "production"
