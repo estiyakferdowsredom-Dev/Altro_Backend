@@ -376,13 +376,24 @@ app.get('/stats', async (_req, res) => {
     const events = await eventsCollection
       .find({ status: 'published' }, { projection: { location: 1, joinedBy: 1 } })
       .toArray();
-    const neighbors = await client.db('charity_events').collection('user').countDocuments();
+    const users = client.db('charity_events').collection('user');
+    const neighbors = await users.countDocuments();
+    // Only image URLs — never names or emails — for the decorative avatar stack.
+    const recentUsers = await users
+      .find({}, { projection: { image: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(4)
+      .toArray();
+    const avatars = recentUsers
+      .map((u) => u.image)
+      .filter((image) => typeof image === 'string' && image.trim());
 
     res.send({
       volunteers: events.reduce((n, e) => n + (Array.isArray(e.joinedBy) ? e.joinedBy.length : 0), 0),
       neighbors,
       localEvents: events.length,
       communities: new Set(events.map((e) => e.location).filter(Boolean)).size,
+      avatars,
     });
   } catch (err) {
     console.error('Failed to load stats:', err);
